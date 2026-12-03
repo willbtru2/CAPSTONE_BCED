@@ -1,155 +1,122 @@
-// Company: CMPE450
-// Engineer:
-//
+`timescale 1ns / 1ps
+//////////////////////////////////////////////////////////////////////////////////
+// Company: CMPE 450 
+// Engineer: Hazael Magino
+// 
+// Create Date: 12/01/2026 07:16:28 PM
+// Design Name: BCED Cyclic Codec Subsystem
+// Module Name: cyclic_hamming_7_4_decoder
 // Project Name: BCED
-// Module Name: cyclic_hamming_7_4_syndrome
-//
-// Description:
-// This module calculates the 3-bit syndrome of a received
-// 7-bit Cyclic Hamming (7,4) codeword using a sequential
-// Linear Feedback Shift Register (LFSR).
-//
-// Generator Polynomial: g(x) = x^3 + x + 1
-// Binary Representation: 1011
-//
-// The received codeword is processed one bit per clock cycle,
-// starting from the most significant bit (MSB).
-//
-// A syndrome of 000 indicates that no error was detected.
-// A nonzero syndrome indicates that an error was detected.
-//
-// The syndrome is passed to the next stage of the decoder,
-// where the error location and correction are determined.
-//
-// Only have syndrome calculation
+// Target Devices: Digilent Nexys A7-100T
+// Tool Versions: 
+// Description: Cyclic Hamming (7, 4) Syndrome Lookup Decoder using generator polynomial g(x) = x^3 + x + 1. 
+// Instantiates cyclic_hamming_7_4_syndrome to compute the 3-bit remainder polynomial over 8 clock cycles, then performs 
+// combinational single-bit error identification and correction to recover the 4-bit message payload [6:3].
+// 
+// Dependencies: cyclic_hamming_7_4_syndrome.sv
+// 
+// Revision: 1.0 - Completed syndrome mapping and bit-correction datapath
+// Revision 0.01 - File Created
+// Additional Comments:
+// 
 //////////////////////////////////////////////////////////////////////////////////
 
-`timescale 1ns / 1ps
 
-module cyclic_hamming_7_4_syndrome (
+module cyclic_hamming_7_4_decoder(
+input logic clk, //100MHz clock 
+    input logic rst_n,  //Synchronous active low reset
+    input logic dec_start, // 1-cycle start pulse from central FSM
+    input logic [6:0] received_data, // 7-bit received data from the channel [6:3]=Data, [2:0]=Parity
+    
+    output logic [3:0] decoded_data, //Recovered 4-bit message payload
+    output logic error_detected, //Latched High if syndrome is not 0
+    output logic error_corrected, //Latched High if single-bit error was fixed 
+    output logic dec_done, // 1-cycle done pulse to FSM to signify completion
+    output logic busy // High while decoding is in progress
+    );
 
-    input  logic       clk,           // FPGA system clock (100 MHz)
-    input  logic       rst_n,         // Synchronous active-low reset
-    input  logic       start,         // start calculation
-    input  logic [6:0] received_data, // Received 7-bit codeword
+    //Internal Registers
+    logic [6:0] rx_latch;
+    logic [6:0] corrected_codeword;
+    logic [2:0] syndrome_out;
+    logic syndrome_done;
+    logic syndrome_busy;
 
-    output logic [2:0] syndrome,      // Final syndrome used for error identification
-    output logic       busy,          // HIGH while syndrome calculation is in progress
-    output logic       done           // HIGH for one clock cycle when calculation finishes
+    //Instantiate syndrome calculation from LFSR 
+    cyclic_hamming_7_4_syndrome u_syndrome_calc(
+        .clk(clk),
+        .rst_n(rst_n),
+        .start(dec_start),
+        .received_data(received_data),
+        .syndrome(syndrome_out),
+        .busy(syndrome_busy),
+        .done(syndrome_done)
+    );
 
-);
+    assign busy = syndrome_busy;
 
-    // INTERNAL SIGNALS AND REGISTERS
-
-    // Stores a copy of the received codeword when calculation starts.
-    logic [6:0] data_reg;
-
-    // Stores the current remainder of the polynomial division.
-    logic [2:0] remainder;
-
-    // Holds the calculated next remainder before it is stored in the remainder register.
-    logic [2:0] remainder_next;
-
-    // Keeps track of which received bit is being processed.
-    logic [2:0] bit_index;
-
-
-    // LFSR FEEDBACK LOGIC
-
-    // The following equations implement polynomial division
-    // using the generator polynomial g(x) = x^3 + x + 1.
-    //
-    // S2_next = S1
-    // S1_next = S0 XOR S2
-    // S0_next = input_bit XOR S2
-   
-    // Shift the current middle bit into the highest position.
-    assign remainder_next[2] = remainder[1];
-
-    // Shift the lowest bit into the middle position and XOR
-    // it with the feedback from the current highest bit.
-    assign remainder_next[1] = remainder[0] ^ remainder[2];
-
-    // Select the current received bit using bit_index and
-    // XOR it with the feedback from the highest remainder bit.
-    assign remainder_next[0] = data_reg[bit_index] ^ remainder[2];
-
-
-    // SEQUENTIAL LOGIC
-
-    // All storage registers update on the rising edge of clk.
+    // Latch codeword so it stays stable
     always_ff @(posedge clk) begin
-
-       //clear the stored data.
         if (!rst_n) begin
-
-            data_reg  <= 7'b0000000;
-            remainder <= 3'b000;
-            bit_index <= 3'd6;
-            syndrome  <= 3'b000;
-            busy      <= 1'b0;
-            done      <= 1'b0;
-
-        end
-
-        else begin
-
-            // Keep it LOW
-            done <= 1'b0;
-
-
-            //SYNDROME CALCULATION
-   
-            // Accept a new codeword only when start is HIGH and the module is not already processing data.
-            if (start && !busy) begin
-
-                // Store the received codeword internally.
-                data_reg <= received_data;
-
-                // Clear the remainder before starting a new polynomial division operation.
-                remainder <= 3'b000;
-
-                // Start processing from the most significant bit.
-                bit_index <= 3'd6;
-
-                // Inform the decoder that syndrome calculation is now in progress.
-                busy <= 1'b1;
-
-            end
-
-            // PROCESS RECEIVED CODEWORD
-
-            // While busy is HIGH, process one bit of the stored codeword during each clock cycle.
-            else if (busy) begin
-
-                // Store the next remainder calculated by the LFSR feedback equations.
-                remainder <= remainder_next;
-
-                // COMPLETE SYNDROME CALCULATION
-
-                // The received codeword is processed from index 6 to index 0.
-                // When bit_index reaches 0, the LFSR processes the final bit (least significant bit) of the received codeword.
-                if (bit_index == 3'd0) begin
-
-                    //remainder_next would be the final remainder
-                    syndrome <= remainder_next;
-
-                    // Clear busy to indicate that the module is ready to accept another codeword.
-                    busy <= 1'b0;
-
-                    // Notify the next decoder stage that the final syndrome is valid and ready to use.
-                    done <= 1'b1;
-
-                end
-
-                else begin
-
-                    // Move to the next received bit, processing order: 6 -> 0
-                    bit_index <= bit_index - 3'd1;
-
-                end
-            end
+            rx_latch <= 7'b0000000;
+        end else if(dec_start && !busy) begin
+            rx_latch <= received_data;
         end
     end
 
+    // [6:3] = 4 data bits (d3,d2,d1,d0)
+    // [2:0] = 3 parity bits (r2, r1, r0)
+
+    always_comb begin
+        corrected_codeword = rx_latch; 
+        case (syndrome_out)
+            3'b000:
+            corrected_codeword = rx_latch; //There is no error in the message
+
+            3'b001: //x^0 % g(x) = 1 
+            corrected_codeword[0] = ~rx_latch[0]; //Invert Parity bit r0
+
+            3'b010: //x^1 % g(x) = x
+            corrected_codeword[1] = ~rx_latch[1]; //Invert Parity bit r1
+
+            3'b100: //x^2 % g(x) = x^2
+            corrected_codeword[2] = ~rx_latch[2]; //Invert Parity r2
+
+            3'b011:  //x^3 % g(x) = x + 1
+            corrected_codeword[3] = ~rx_latch[3]; //Invert Data bit d0
+
+            3'b110:  //x^4 % g(x) = x^2 + x 
+            corrected_codeword[4] = ~rx_latch[4]; //Invert Data bit d1
+
+            3'b111:  //x^5 % g(x) = x^2 + x + 1
+            corrected_codeword[5] = ~rx_latch[5]; //Invert Data bit d2
+
+            3'b101: //x^6 % g(x) = x^2 + 1
+            corrected_codeword[6] = ~rx_latch[6]; //Invert Data bit d3
+
+            default:
+            corrected_codeword = rx_latch;
+        endcase
+    end
+
+    //Sequential Output Latching 
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            decoded_data <= 4'b0000;
+            error_corrected <= 1'b0;
+            error_detected <= 1'b0; 
+            dec_done <= 1'b0;
+        end else begin
+            dec_done <= 1'b0;
+
+            //8-clock syndrome finishes, output the result 
+            if(syndrome_done) begin
+                // Take the data bits [6:3] from codeword
+                decoded_data <= corrected_codeword[6:3];
+                error_detected <= (syndrome_out != 3'b000);
+                error_corrected <= (syndrome_out != 3'b000); //Latched high when an error correction attempt is made (valid for single-bit errors)
+                dec_done <= 1'b1; //Pulses High to trigger FSM transition to next respective state
+            end
+        end
+    end
 endmodule
