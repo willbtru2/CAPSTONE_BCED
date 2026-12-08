@@ -31,7 +31,7 @@ module bced_fsm(
     input logic rst_n,         //Active-low reset
 
     // Header inptus
-    input logic [7:0]  header,    //8 bit header that is valid when hdr_valid is high
+    input logic [7:0]   header,    //8 bit header that is valid when hdr_valid is high
     input logic         hdr_valid, //1 cycle pulse meaning start or end header was recieved
     
     // Status Flags
@@ -41,6 +41,7 @@ module bced_fsm(
     input logic         snk_buf_full,   //High when the corrupted block from the sink is fully stored in snk_buffer
     input logic         dec_done,      //High when the decoder finished (syndrome + correction)
     input logic         tx_src_done,    //High when UART TX#1 finished the decoded block to the source
+    input logic         rx_timeout,     //High when the UART RX#1 has not recieved a byte for 500 ms (50 million cycles at 100 MHz)
 
     //Fsm Control Enables &  debugging signals
     output logic        rx_src_en,     //Enable UART RX#1 to receive data from source software 
@@ -91,8 +92,8 @@ module bced_fsm(
     // useful wires for internal logic to detect the start and end of a stream
     logic start_hdr;
     logic end_hdr;
-    assign start_hdr = hdr_valid && (header[1:0] == SYNC_B) && (!header[EOS_BIT]); // Bit 7 = 0
-    assign end_hdr = hdr_valid && (header[1:0] == SYNC_B) && (header[EOS_BIT]); // Bit 7 = 1
+    assign start_hdr = hdr_valid && (header[1:0] == SYNC_B) && (header[EOS_BIT]); // Bit 7 = 1
+    assign end_hdr = hdr_valid && (header[1:0] == SYNC_B) && (!header[EOS_BIT]); // Bit 7 = 0
 
     //Sequential State Register
     // Updates on every rising edge of the clock or when the reset button is pressed (active low)
@@ -118,15 +119,17 @@ module bced_fsm(
             //Wait for start header
             IDLE: begin
                 if (start_hdr)
-                    next_state = RD_SOURCE;
+                    next_state = RD_SOURCE; // Start =1, Sync = 2'b01, -> Here we expect 8 raw bytes
+                else if(end_hdr)
+                    next_state = IDLE; // End = 0, Sync = 2'b01, -> Here we expect 0 bytes and the stream is finished
             end
 
             //Recieve a block. An end header means that the stream is finished 
             //cand should be checked before moving to encoding. 
             RD_SOURCE: begin
-                if (end_hdr)
+                if (rx_timeout) //If the source PC stops sending data for 500 ms, go back to IDLE and wait for a new stream
                     next_state = IDLE;
-                else if (msg_buf_full)
+                else if (msg_buf_full) //If the source PC has sent a full block, move to encoding
                     next_state = ENCODE_DATA;
             end
 
@@ -144,7 +147,9 @@ module bced_fsm(
 
             //Wait until the whole corrupted block has been recieved. 
             RD_SNK_CORRUPT: begin
-                if(snk_buf_full)
+                if(rx_timeout) //If the sink PC stops sending data for 500 ms, go back to IDLE and wait for a new stream
+                    next_state = IDLE;
+                else if(snk_buf_full)
                     next_state = DECODE_CORRUPT;
             end
 
@@ -157,9 +162,7 @@ module bced_fsm(
             // After sending back, go get the next block for reading 
             TX_SRC: begin
                 if(tx_src_done) begin
-                    next_state = RD_SOURCE;
-                end else begin
-                    next_state = TX_SRC; 
+                    next_state = IDLE; //Wait for next block header or EOS
                 end
             end 
 

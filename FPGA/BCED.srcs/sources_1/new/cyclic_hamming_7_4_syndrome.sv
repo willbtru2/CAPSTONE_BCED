@@ -62,7 +62,6 @@ module cyclic_hamming_7_4_syndrome (
     // S2_next = S1
     // S1_next = S0 XOR S2
     // S0_next = input_bit XOR S2
-   
     // Shift the current middle bit into the highest position.
     assign remainder_next[2] = remainder[1];
 
