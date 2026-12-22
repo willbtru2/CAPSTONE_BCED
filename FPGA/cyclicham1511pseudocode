@@ -1,0 +1,143 @@
+// Cyclic_hamming_15_11_encoder
+Generator: g(x) = x⁴ + x + 1
+Input: data_in[10:0], enc_start
+Output: encoded_data[14:0], enc_done
+
+On each rising clock edge:
+
+    If reset:
+        saved_message <- 0
+        dividend <- 0
+        remainder <- 0000
+        count <- 0
+        encoded_data <- 0
+        busy <- 0
+        enc_done <- 0
+
+    Else:
+        enc_done <- 0
+
+        If enc_start AND NOT busy:
+            saved_message <- data_in
+            dividend <- {data_in, 0000}
+            remainder <- 0000
+            count <- 0
+            busy <- 1
+
+        Else if busy:
+            next_remainder <- {remainder[2:0], dividend[14]}
+
+            If remainder[3] = 1:
+                next_remainder <- next_remainder XOR 0011
+
+            remainder <- next_remainder
+            dividend <- {dividend[13:0], 0}
+
+            If count = 14:
+                encoded_data <- {saved_message, next_remainder}
+                enc_done <- 1
+                busy <- 0
+            Else:
+                count ← count + 1
+
+// Cyclic_hamming_15_11_syndrome
+Input: received_data[14:0], start
+Output: syndrome[3:0], busy, syndrome_done
+
+On each rising clock edge:
+
+    If reset:
+        received_word <- 0
+        remainder <- 0000
+        bit_index <- 14
+        syndrome <- 0000
+        busy <- 0
+        syndrome_done <- 0
+
+    Else:
+        syndrome_done <- 0
+
+        If start AND NOT busy:
+            received_word <- received_data
+            remainder <- 0000
+            bit_index <- 14
+            busy <- 1
+
+        Else if busy:
+            next_remainder <- {remainder[2:0], received_word[bit_index]}
+
+            If remainder[3] = 1:
+                next_remainder <- next_remainder XOR 0011
+
+            remainder <- next_remainder
+
+            If bit_index = 0:
+                syndrome <- next_remainder
+                syndrome_done <- 1
+                busy <- 0
+            Else:
+                bit_index <- bit_index - 1
+
+// Cyclic_hamming_15_11_decoder
+/*
+Connections and received-word storage
+*/
+syndrome_start = dec_start AND NOT syndrome_busy
+decoder_busy = syndrome_busy
+
+Connect syndrome calculator:
+    start           <- syndrome_start
+    received_data   <- received_data
+    outputs         -> syndrome, syndrome_busy, syndrome_done
+
+On each rising clock edge:
+    If reset:
+        saved_word <- 0
+    Else if syndrome_start:
+        saved_word <- received_data
+
+/*
+Combinational correction logic
+*/
+corrected_word <- saved_word
+
+Case syndrome:
+    0000: leave corrected_word unchanged
+
+    0001: corrected_word[0] <- NOT saved_word[0]
+    0010: corrected_word[1] <- NOT saved_word[1]
+    0100: corrected_word[2] <- NOT saved_word[2]
+    1000: corrected_word[3] <- NOT saved_word[3]
+    0011: corrected_word[4] <- NOT saved_word[4]
+    0110: corrected_word[5] <- NOT saved_word[5]
+    1100: corrected_word[6] <- NOT saved_word[6]
+    1011: corrected_word[7] <- NOT saved_word[7]
+    0101: corrected_word[8] <- NOT saved_word[8]
+    1010: corrected_word[9] <- NOT saved_word[9]
+    0111: corrected_word[10] <- NOT saved_word[10]
+    1110: corrected_word[11] <- NOT saved_word[11]
+    1111: corrected_word[12] <- NOT saved_word[12]
+    1101: corrected_word[13] <- NOT saved_word[13]
+    1001: corrected_word[14] <- NOT saved_word[14]
+
+    Default: leave corrected_word unchanged
+    
+/*
+Registered decoder output
+*/
+On each rising clock edge:
+
+    If reset:
+        decoded_data <- 0
+        error_detected <- 0
+        correction_attempted <- 0
+        dec_done <- 0
+
+    Else:
+        dec_done <- 0
+
+        If syndrome_done:
+            decoded_data <- corrected_word[14:4]
+            error_detected <- (syndrome ≠ 0000)
+            correction_attempted <- (syndrome ≠ 0000)
+            dec_done <- 1
