@@ -44,7 +44,8 @@ FPGA/
 
 ---
 
-## [RTL Architecture](FPGA/BCED.srcs/sources_1/new)
+## RTL Architecture
+-[Source Files](FPGA/BCED.srcs/sources_1/new)
 
 | Module | File | Role |
 | :--- | :--- | :--- |
